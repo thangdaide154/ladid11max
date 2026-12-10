@@ -1119,9 +1119,10 @@
     }
 
     // 6. Xử lý gửi đơn hàng (Telegram + Google Sheet 7 cột + LocalStorage + Meta Pixel)
-    function handleOrderSubmit(e) {
+    async function handleOrderSubmit(e) {
       e.preventDefault();
       const submitBtn = document.getElementById('btn-submit-order');
+      if (submitBtn.disabled) return;
       const originalHTML = submitBtn.innerHTML;
 
       const name = document.getElementById('cust-name').value.trim();
@@ -1133,7 +1134,7 @@
       const orderTime = new Date().toLocaleString('vi-VN', { hour12: false });
 
       submitBtn.disabled = true;
-      submitBtn.innerHTML = '<span>Đang xử lý đơn hàng...</span>';
+      submitBtn.innerHTML = '<span>⏳ Đang gửi đơn hàng, vui lòng đợi...</span>';
 
       // Lưu dự phòng LocalStorage
       try {
@@ -1141,6 +1142,8 @@
         savedOrders.unshift({ time: orderTime, name, phone, address, product: productVal, note, ip: clientIP });
         localStorage.setItem('rowanto_orders', JSON.stringify(savedOrders));
       } catch (err) {}
+
+      const pendingRequests = [];
 
       // A. Bắn thông báo Telegram tức thì (0.1s)
       try {
@@ -1159,19 +1162,21 @@
             `━━━━━━━━━━━━━━━━━━━━\n` +
             `⚡ <i>Gọi xác nhận và chốt đơn ngay!</i>`;
 
-          fetch(`https://api.telegram.org/bot${SHOP_CONFIG.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+          const tgPromise = fetch(`https://api.telegram.org/bot${SHOP_CONFIG.TELEGRAM_BOT_TOKEN}/sendMessage`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
             body: JSON.stringify({
               chat_id: SHOP_CONFIG.TELEGRAM_CHAT_ID,
               text: tgText,
               parse_mode: 'HTML'
             })
           }).catch(err => console.warn('Telegram error:', err));
+          pendingRequests.push(tgPromise);
         }
       } catch (err) {}
 
-      // B. Đổ đơn 7 cột về Google Sheet
+      // B. Đổ đơn 7 cột về Google Sheet (keepalive + chờ hoàn tất + fallback sendBeacon)
       if (SHOP_CONFIG.GOOGLE_SHEET_WEBAPP_URL && SHOP_CONFIG.GOOGLE_SHEET_WEBAPP_URL.startsWith('http')) {
         const params = new URLSearchParams();
         params.append('time', orderTime);
@@ -1182,8 +1187,17 @@
         params.append('note', note);
         params.append('ip', clientIP);
 
-        fetch(SHOP_CONFIG.GOOGLE_SHEET_WEBAPP_URL, { method: 'POST', body: params, mode: 'no-cors' })
-          .catch(err => console.warn('Sheet error:', err));
+        const sheetPromise = fetch(SHOP_CONFIG.GOOGLE_SHEET_WEBAPP_URL, {
+          method: 'POST',
+          body: params,
+          mode: 'no-cors',
+          keepalive: true
+        }).catch(() => {
+          try {
+            if (navigator.sendBeacon) navigator.sendBeacon(SHOP_CONFIG.GOOGLE_SHEET_WEBAPP_URL, params);
+          } catch (e) {}
+        });
+        pendingRequests.push(sheetPromise);
       }
 
       // C. Bắn sự kiện chuyển đổi Facebook Pixel (Hoàn tất đăng ký)
@@ -1204,18 +1218,23 @@
         }
       } catch (err) {}
 
-      // D. Hiển thị Popup thành công
-      setTimeout(() => {
-        submitBtn.disabled = false;
-        submitBtn.innerHTML = originalHTML;
-        document.getElementById('modal-cust-name').textContent = name;
-        document.getElementById('modal-cust-phone').textContent = phone;
-        document.getElementById('modal-cust-product').textContent = productVal;
-        const successModal = document.getElementById('success-modal');
-        successModal.classList.remove('hidden');
-        successModal.classList.add('flex');
-        document.getElementById('purchase-form').reset();
-      }, 350);
+      // D. Đợi Google Sheet & Telegram gửi xong (tối đa 4.5s) rồi mới hiện Popup thành công
+      try {
+        await Promise.race([
+          Promise.allSettled(pendingRequests),
+          new Promise(resolve => setTimeout(resolve, 4500))
+        ]);
+      } catch (err) {}
+
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = originalHTML;
+      document.getElementById('modal-cust-name').textContent = name;
+      document.getElementById('modal-cust-phone').textContent = phone;
+      document.getElementById('modal-cust-product').textContent = productVal;
+      const successModal = document.getElementById('success-modal');
+      successModal.classList.remove('hidden');
+      successModal.classList.add('flex');
+      document.getElementById('purchase-form').reset();
     }
 
     function closeSuccessModal() {
