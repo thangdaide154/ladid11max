@@ -1034,6 +1034,41 @@
         });
     })();
 
+    // 1B. Tự động bắt thông tin nguồn Ladipage, nguồn Video QC & Tên quảng cáo từ URL (UTM Facebook Ads)
+    const ADS_TRACKING = (function captureAdsTracking() {
+      const storageKey = 'rowanto_ads_tracking_v1';
+      let stored = {};
+      try { stored = JSON.parse(sessionStorage.getItem(storageKey) || '{}') || {}; } catch (e) {}
+
+      const qp = new URLSearchParams(window.location.search);
+      const pick = keys => {
+        for (const k of keys) {
+          const v = qp.get(k);
+          if (v && v.trim()) return v.trim();
+        }
+        return '';
+      };
+
+      const host = window.location.hostname || 'd11.rexin.vn';
+      const utmSource = pick(['ladipage', 'ladi_source', 'nguon_ladi', 'utm_source', 'source']);
+      const hasFbclid = qp.has('fbclid');
+      const hasTtclid = qp.has('ttclid');
+      const detectedChannel = utmSource || (hasFbclid ? 'Facebook Ads' : (hasTtclid ? 'TikTok Ads' : ''));
+      const landingCurrent = detectedChannel ? `${host} (${detectedChannel})` : host;
+
+      const videoParam = pick(['video', 'nguon_video', 'video_source', 'video_url', 'vid', 'utm_term', 'utm_medium']);
+      const adNameParam = pick(['ad_name', 'ten_quang_cao', 'ten_qc', 'ad', 'adname', 'utm_content', 'utm_campaign']);
+
+      const result = {
+        landingSource: detectedChannel ? landingCurrent : (stored.landingSource || landingCurrent),
+        videoSource: videoParam || stored.videoSource || 'Chưa gắn tham số video',
+        adName: adNameParam || stored.adName || 'Chưa gắn tham số tên QC'
+      };
+
+      try { sessionStorage.setItem(storageKey, JSON.stringify(result)); } catch (e) {}
+      return result;
+    })();
+
     // 2. Countdown Flash Sale (2h 48m lặp lại liên tục)
     (function startCountdown() {
       let totalSeconds = 2 * 3600 + 48 * 60 + 15;
@@ -1174,7 +1209,13 @@
       const name = document.getElementById('cust-name').value.trim();
       const phone = document.getElementById('cust-phone').value.trim();
       const address = document.getElementById('cust-address').value.trim();
-      const note = document.getElementById('cust-note').value.trim();
+      const rawNote = document.getElementById('cust-note').value.trim();
+      const note = [
+        `Ghi chú KH: ${rawNote || 'Không có'}`,
+        `Nguồn ladipage: ${ADS_TRACKING.landingSource}`,
+        `Nguồn video QC: ${ADS_TRACKING.videoSource}`,
+        `Tên quảng cáo: ${ADS_TRACKING.adName}`
+      ].join('\n');
       const selectedRadio = document.querySelector('input[name="product_size"]:checked');
       const productVal = selectedRadio ? selectedRadio.value : 'Rowanto D11 Max Ultra 2027';
       const orderTime = new Date().toLocaleString('vi-VN', { hour12: false });
@@ -1202,7 +1243,7 @@
             `📞 <b>Số điện thoại:</b> ${esc(phone)}\n` +
             `📦 <b>Sản phẩm &amp; Giá:</b> ${esc(productVal)}\n` +
             `🏠 <b>Địa chỉ nhận hàng:</b> ${esc(address)}\n` +
-            `📝 <b>Ghi chú:</b> ${esc(note || 'Không có')}\n` +
+            `📝 <b>Ghi chú:</b>\n${esc(note)}\n` +
             `🌐 <b>IP đơn hàng:</b> ${esc(clientIP)}\n` +
             `⏰ <b>Thời gian đặt:</b> ${esc(orderTime)}\n` +
             `━━━━━━━━━━━━━━━━━━━━\n` +
